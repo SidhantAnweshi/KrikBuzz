@@ -1,0 +1,13 @@
+{
+  "name": "krikbuzz-live",
+  "private": true,
+  "workspaces": [
+    "server"
+  ],
+  "scripts": {
+    "dev:server": "npm -w server run dev",
+    "build": "npm -w server run build",
+    "start": "node server/dist/index.js",
+    "test": "npm -w server run test"
+  }
+}
