@@ -31,6 +31,11 @@ export interface WsChatEvent {
   message: Record<string, unknown>;
 }
 
+export interface WsChatClearedEvent {
+  type: 'chat_cleared';
+  matchId: string;
+}
+
 export interface WsCommentaryEvent {
   type: 'commentary';
   matchId: string;
@@ -57,6 +62,7 @@ export type WsMatchEvent =
   | WsBallEvent
   | WsSyncEvent
   | WsChatEvent
+  | WsChatClearedEvent
   | WsCommentaryEvent
   | WsLeaderboardEvent
   | WsInningsSummaryEvent;

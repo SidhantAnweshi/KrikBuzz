@@ -15,10 +15,12 @@ export function ChatTab({ matchId, user, messages, onRequireAuth }: ChatTabProps
   const [sending, setSending] = useState(false);
   const [modError, setModError] = useState<string | null>(null);
   const [cooldownSec, setCooldownSec] = useState(0);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
+    }
   }, [messages.length]);
 
   useEffect(() => {
@@ -70,7 +72,7 @@ export function ChatTab({ matchId, user, messages, onRequireAuth }: ChatTabProps
         <span className="text-[11px] text-slate-500">AI Moderated · 5 msgs / 10s</span>
       </div>
 
-      <div className="flex-1 space-y-2.5 overflow-y-auto px-3 py-3">
+      <div ref={listRef} className="flex-1 space-y-2.5 overflow-y-auto px-3 py-3">
         {messages.length === 0 ? (
           <div className="flex h-full items-center justify-center text-xs text-slate-500">
             No messages yet. Kick off the banter!
@@ -103,7 +105,6 @@ export function ChatTab({ matchId, user, messages, onRequireAuth }: ChatTabProps
             );
           })
         )}
-        <div ref={bottomRef} />
       </div>
 
       {modError && (

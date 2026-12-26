@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod';
 import { moderateChatMessage } from '../ai/moderation.js';
 import { pool } from '../db/index.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAdmin, requireAuth } from '../middleware/auth.js';
 import { createSlidingWindowRateLimiter } from '../middleware/rateLimit.js';
 import { publishMatchEvent } from '../ws/hub.js';
 
@@ -139,6 +139,38 @@ chatRouter.post(
       });
 
       res.status(201).json({ message });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+chatRouter.delete(
+  '/:id/chat',
+  requireAuth,
+  requireAdmin,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const matchId = String(req.params.id);
+      const existsRes = await pool.query(`SELECT 1 FROM matches WHERE id = $1`, [matchId]);
+      if ((existsRes.rowCount ?? 0) === 0) {
+        res.status(404).json({ error: 'Match not found' });
+        return;
+      }
+
+      const deleteRes = await pool.query(`DELETE FROM chat_messages WHERE match_id = $1`, [
+        matchId,
+      ]);
+
+      await publishMatchEvent(matchId, {
+        type: 'chat_cleared',
+        matchId,
+      });
+
+      res.status(200).json({
+        cleared: true,
+        deletedCount: deleteRes.rowCount ?? 0,
+      });
     } catch (err) {
       next(err);
     }

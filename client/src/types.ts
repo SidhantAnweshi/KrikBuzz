@@ -157,6 +157,7 @@ export type WsEvent =
   | { type: 'commentary'; matchId: string; seq: number; commentary: string }
   | { type: 'leaderboard'; matchId: string; leaderboard: LeaderboardEntry[] }
   | { type: 'chat'; matchId: string; message: ChatMessage }
+  | { type: 'chat_cleared'; matchId: string }
   | {
       type: 'innings_summary';
       matchId: string;

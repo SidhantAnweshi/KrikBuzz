@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FastForward, ShieldCheck } from 'lucide-react';
+import { FastForward, ShieldCheck, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 
 interface AdminBarProps {
@@ -7,11 +7,12 @@ interface AdminBarProps {
 }
 
 export function AdminBar({ matchId }: AdminBarProps) {
-  const [busy, setBusy] = useState(false);
+  const [simBusy, setSimBusy] = useState(false);
+  const [clearBusy, setClearBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const handleSimulate = async () => {
-    setBusy(true);
+    setSimBusy(true);
     setFeedback(null);
     try {
       const res = await api.simulateBall(matchId);
@@ -19,7 +20,20 @@ export function AdminBar({ matchId }: AdminBarProps) {
     } catch (err) {
       setFeedback(err instanceof ApiError ? err.message : 'Failed to simulate ball');
     } finally {
-      setBusy(false);
+      setSimBusy(false);
+    }
+  };
+
+  const handleClearChat = async () => {
+    setClearBusy(true);
+    setFeedback(null);
+    try {
+      const res = await api.clearMatchChat(matchId);
+      setFeedback(`Chat cleared (${res.deletedCount} removed)`);
+    } catch (err) {
+      setFeedback(err instanceof ApiError ? err.message : 'Failed to clear chat');
+    } finally {
+      setClearBusy(false);
     }
   };
 
@@ -31,15 +45,26 @@ export function AdminBar({ matchId }: AdminBarProps) {
           Admin Controls
           {feedback && <span className="ml-2 font-normal text-amber-100/80">{feedback}</span>}
         </div>
-        <button
-          type="button"
-          onClick={handleSimulate}
-          disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-2.5 py-1 text-xs font-bold text-slate-950 transition hover:bg-amber-300 disabled:opacity-60"
-        >
-          <FastForward className="h-3.5 w-3.5" />
-          {busy ? 'Bowling...' : 'Simulate Next Ball'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleClearChat}
+            disabled={clearBusy}
+            className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-60"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {clearBusy ? 'Clearing...' : 'Clear Chat'}
+          </button>
+          <button
+            type="button"
+            onClick={handleSimulate}
+            disabled={simBusy}
+            className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-2.5 py-1 text-xs font-bold text-slate-950 transition hover:bg-amber-300 disabled:opacity-60"
+          >
+            <FastForward className="h-3.5 w-3.5" />
+            {simBusy ? 'Bowling...' : 'Simulate Next Ball'}
+          </button>
+        </div>
       </div>
     </div>
   );

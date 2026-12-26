@@ -147,6 +147,7 @@ export function useMatchSocket(matchId: string, user: AuthUser | null) {
       if (cycleIdRef.current !== null && cycleIdRef.current !== newCycleId) {
         summariesRef.current = [];
         setSummaries([]);
+        setMyPredictions([]);
         void refreshMyPredictions();
       }
       cycleIdRef.current = newCycleId;
@@ -272,6 +273,11 @@ export function useMatchSocket(matchId: string, user: AuthUser | null) {
             if (prev.some((m) => m.id === msg.message.id)) return prev;
             return [...prev.slice(-99), msg.message];
           });
+          return;
+        }
+
+        if (msg.type === 'chat_cleared') {
+          setChatMessages([]);
           return;
         }
 

@@ -127,6 +127,12 @@ export const api = {
       body: JSON.stringify({ text }),
     }),
 
+  clearMatchChat: (matchId: string) =>
+    request<{ cleared: boolean; deletedCount: number }>(
+      `/api/matches/${encodeURIComponent(matchId)}/chat`,
+      { method: 'DELETE' }
+    ),
+
   getLeaderboard: (matchId: string) =>
     request<{ leaderboard: LeaderboardEntry[] }>(
       `/api/matches/${encodeURIComponent(matchId)}/leaderboard`

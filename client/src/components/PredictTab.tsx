@@ -56,9 +56,16 @@ export function PredictTab({
     }
   }
 
-  const existingForOpen = openTarget
-    ? myPredictions.find((p) => p.innings === openTarget.innings && p.over === openTarget.over)
-    : undefined;
+  const activeCycleId = scorecard?.cycleId ?? null;
+  const existingForOpen =
+    openTarget && activeCycleId !== null
+      ? myPredictions.find(
+          (p) =>
+            p.cycleId === activeCycleId &&
+            p.innings === openTarget.innings &&
+            p.over === openTarget.over
+        )
+      : undefined;
 
   const handlePick = async (bucket: PredictionBucket) => {
     if (!user) {
@@ -122,27 +129,37 @@ export function PredictTab({
               )}
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              {BUCKETS.map((b) => {
-                const picked = existingForOpen?.bucket === b.value;
-                return (
+            {existingForOpen ? (
+              <div className="flex items-start gap-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-3 text-xs text-emerald-100">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                <div>
+                  <div className="font-bold text-emerald-200">
+                    Locked in: {existingForOpen.bucket} runs for Innings {openTarget.innings} · Over{' '}
+                    {openTarget.over}
+                  </div>
+                  <div className="mt-0.5 text-emerald-300/80">
+                    {existingForOpen.pointsAwarded === null
+                      ? 'Scoring when over completes'
+                      : `Scored +${existingForOpen.pointsAwarded} pts`}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                {BUCKETS.map((b) => (
                   <button
                     key={b.value}
                     type="button"
-                    disabled={!!existingForOpen || submitting !== null}
+                    disabled={submitting !== null}
                     onClick={() => void handlePick(b.value)}
-                    className={`flex flex-col items-center justify-center rounded-xl border px-2 py-3 text-center transition ${
-                      picked
-                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                        : 'border-slate-700/80 bg-slate-950/70 text-slate-100 hover:border-emerald-500/60 hover:bg-emerald-500/10'
-                    } disabled:cursor-not-allowed disabled:opacity-60`}
+                    className="flex flex-col items-center justify-center rounded-xl border border-slate-700/80 bg-slate-950/70 px-2 py-3 text-center text-slate-100 transition hover:border-emerald-500/60 hover:bg-emerald-500/10 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <span className="text-sm font-extrabold tabular-nums">{b.label}</span>
                     <span className="mt-0.5 text-[10px] text-slate-400">{b.sub}</span>
                   </button>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            )}
 
             {!user && (
               <p className="mt-2.5 text-center text-xs text-slate-400">
