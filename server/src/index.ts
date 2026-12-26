@@ -3,6 +3,9 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { config } from './config.js';
 import { pool, redisCmd, redisSub } from './db/index.js';
 import { runMigrationsAndSeed } from './db/migrate.js';
+import { startDemoSimulator, stopDemoSimulator } from './engine/simulator.js';
+import { authRouter } from './routes/auth.js';
+import { matchesRouter } from './routes/matches.js';
 
 const app = express();
 
@@ -17,6 +20,9 @@ app.get('/api/health', async (_req: Request, res: Response, next: NextFunction) 
     next(err);
   }
 });
+
+app.use('/api/auth', authRouter);
+app.use('/api/matches', matchesRouter);
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   console.error('[server] Unhandled error:', err);
@@ -38,12 +44,15 @@ async function start(): Promise<void> {
     console.log('[redis] REDIS_URL unset; running without Redis.');
   }
 
+  startDemoSimulator(2500);
+
   const server = app.listen(config.port, '0.0.0.0', () => {
     console.log(`[server] Listening on http://0.0.0.0:${config.port}`);
   });
 
   const shutdown = async (signal: string) => {
     console.log(`[server] Received ${signal}, shutting down...`);
+    stopDemoSimulator();
     server.close(async () => {
       await Promise.allSettled([
         pool.end(),
