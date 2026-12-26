@@ -47,8 +47,10 @@ export interface WsLeaderboardEvent {
 export interface WsInningsSummaryEvent {
   type: 'innings_summary';
   matchId: string;
+  cycleId: number;
   innings: 1 | 2;
-  summary: Record<string, unknown>;
+  summaryText: string;
+  highlights: string[];
 }
 
 export type WsMatchEvent =

@@ -1,10 +1,13 @@
 import http from 'node:http';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { generateAndPublishBallCommentary } from './ai/commentary.js';
+import { generateAndPublishInningsSummary } from './ai/inningsSummary.js';
 import { config } from './config.js';
 import { pool, redisCmd, redisSub } from './db/index.js';
 import { runMigrationsAndSeed } from './db/migrate.js';
 import { onBallRecorded, startDemoSimulator, stopDemoSimulator } from './engine/simulator.js';
+import { askRouter } from './routes/ask.js';
 import { authRouter } from './routes/auth.js';
 import { chatRouter } from './routes/chat.js';
 import { matchesRouter } from './routes/matches.js';
@@ -29,6 +32,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/matches', matchesRouter);
 app.use('/api/matches', predictionsRouter);
 app.use('/api/matches', chatRouter);
+app.use('/api/matches', askRouter);
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   console.error('[server] Unhandled error:', err);
@@ -54,12 +58,19 @@ async function start(): Promise<void> {
   await initWebSocketHub(server);
 
   onBallRecorded((event) => {
+    // 1. FIRST broadcast the ball immediately (<1s fan-out invariant)
     void publishMatchEvent(event.matchId, {
       type: 'ball',
       ...event.ball,
       scorecard: event.scorecard,
     });
 
+    // 2. Async non-blocking commentary (gated on active viewers + cooldown + fallback)
+    void generateAndPublishBallCommentary(event).catch((err) => {
+      console.error('[commentary] Unhandled error:', err);
+    });
+
+    // 3. Async prediction scoring on over completion
     if (event.overCompleted) {
       const { innings, overNum, totalRuns } = event.overCompleted;
       void scoreCompletedOver(event.matchId, event.cycleId, innings, overNum, totalRuns).catch(
@@ -67,6 +78,18 @@ async function start(): Promise<void> {
           console.error('[predictions] Failed to score completed over:', err);
         }
       );
+    }
+
+    // 4. Async innings summary (G2) using event.cycleId (the completed innings' cycle)
+    if (event.inningsCompleted) {
+      void generateAndPublishInningsSummary(
+        event.matchId,
+        event.cycleId,
+        event.inningsCompleted.innings,
+        event.inningsCompleted.scorecard
+      ).catch((err) => {
+        console.error('[inningsSummary] Unhandled error:', err);
+      });
     }
   });
 
