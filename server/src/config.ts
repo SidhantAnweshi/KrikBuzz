@@ -57,4 +57,5 @@ export const config = {
   adminEmail: parsed.data.ADMIN_EMAIL?.trim() || null,
   adminPassword: parsed.data.ADMIN_PASSWORD || null,
   port: parsed.data.PORT,
+  enableSimulator: process.env.ENABLE_SIMULATOR !== 'false',
 } as const;

@@ -1,11 +1,15 @@
+import http from 'node:http';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { config } from './config.js';
 import { pool, redisCmd, redisSub } from './db/index.js';
 import { runMigrationsAndSeed } from './db/migrate.js';
-import { startDemoSimulator, stopDemoSimulator } from './engine/simulator.js';
+import { onBallRecorded, startDemoSimulator, stopDemoSimulator } from './engine/simulator.js';
 import { authRouter } from './routes/auth.js';
+import { chatRouter } from './routes/chat.js';
 import { matchesRouter } from './routes/matches.js';
+import { predictionsRouter, scoreCompletedOver } from './routes/predictions.js';
+import { closeWebSocketHub, initWebSocketHub, publishMatchEvent } from './ws/hub.js';
 
 const app = express();
 
@@ -23,6 +27,8 @@ app.get('/api/health', async (_req: Request, res: Response, next: NextFunction) 
 
 app.use('/api/auth', authRouter);
 app.use('/api/matches', matchesRouter);
+app.use('/api/matches', predictionsRouter);
+app.use('/api/matches', chatRouter);
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   console.error('[server] Unhandled error:', err);
@@ -44,15 +50,40 @@ async function start(): Promise<void> {
     console.log('[redis] REDIS_URL unset; running without Redis.');
   }
 
-  startDemoSimulator(2500);
+  const server = http.createServer(app);
+  await initWebSocketHub(server);
 
-  const server = app.listen(config.port, '0.0.0.0', () => {
+  onBallRecorded((event) => {
+    void publishMatchEvent(event.matchId, {
+      type: 'ball',
+      ...event.ball,
+      scorecard: event.scorecard,
+    });
+
+    if (event.overCompleted) {
+      const { innings, overNum, totalRuns } = event.overCompleted;
+      void scoreCompletedOver(event.matchId, event.cycleId, innings, overNum, totalRuns).catch(
+        (err) => {
+          console.error('[predictions] Failed to score completed over:', err);
+        }
+      );
+    }
+  });
+
+  if (config.enableSimulator) {
+    startDemoSimulator(2500);
+  } else {
+    console.log('[simulator] Disabled via ENABLE_SIMULATOR=false.');
+  }
+
+  server.listen(config.port, '0.0.0.0', () => {
     console.log(`[server] Listening on http://0.0.0.0:${config.port}`);
   });
 
   const shutdown = async (signal: string) => {
     console.log(`[server] Received ${signal}, shutting down...`);
     stopDemoSimulator();
+    await closeWebSocketHub();
     server.close(async () => {
       await Promise.allSettled([
         pool.end(),
