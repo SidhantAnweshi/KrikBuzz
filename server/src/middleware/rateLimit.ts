@@ -36,6 +36,28 @@ export interface SlidingWindowOptions {
   errorMessage?: string;
 }
 
+const SLIDING_WINDOW_LUA = `
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local windowMs = tonumber(ARGV[2])
+local maxRequests = tonumber(ARGV[3])
+local member = ARGV[4]
+
+redis.call('ZREMRANGEBYSCORE', key, 0, now - windowMs)
+local count = redis.call('ZCARD', key)
+if count >= maxRequests then
+  local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+  local oldestScore = now
+  if #oldest >= 2 then
+    oldestScore = tonumber(oldest[2])
+  end
+  return {0, oldestScore}
+end
+redis.call('ZADD', key, now, member)
+redis.call('PEXPIRE', key, windowMs)
+return {1, 0}
+`;
+
 export function createSlidingWindowRateLimiter(options: SlidingWindowOptions) {
   const memoryStore = new Map<string, number[]>();
   const { windowMs, maxRequests, keyPrefix } = options;
@@ -51,15 +73,20 @@ export function createSlidingWindowRateLimiter(options: SlidingWindowOptions) {
 
     if (redisCmd && redisCmd.status === 'ready') {
       try {
-        const cutoff = now - windowMs;
         const member = `${now}-${Math.random().toString(36).slice(2, 10)}`;
+        const result = (await redisCmd.eval(
+          SLIDING_WINDOW_LUA,
+          1,
+          key,
+          String(now),
+          String(windowMs),
+          String(maxRequests),
+          member
+        )) as [number, number];
 
-        await redisCmd.zremrangebyscore(key, 0, cutoff);
-        const count = await redisCmd.zcard(key);
-
-        if (count >= maxRequests) {
-          const oldestEntries = await redisCmd.zrange(key, 0, 0, 'WITHSCORES');
-          const oldestScore = oldestEntries.length >= 2 ? Number(oldestEntries[1]) : now;
+        const allowed = Number(result[0]) === 1;
+        if (!allowed) {
+          const oldestScore = Number(result[1]) || now;
           const retryAfterMs = Math.max(1000, oldestScore + windowMs - now);
           const retryAfterSeconds = Math.ceil(retryAfterMs / 1000);
           res.setHeader('Retry-After', String(retryAfterSeconds));
@@ -67,8 +94,6 @@ export function createSlidingWindowRateLimiter(options: SlidingWindowOptions) {
           return;
         }
 
-        await redisCmd.zadd(key, now, member);
-        await redisCmd.pexpire(key, windowMs);
         next();
         return;
       } catch (err) {
