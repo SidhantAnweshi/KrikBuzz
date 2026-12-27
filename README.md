@@ -1,68 +1,89 @@
 # Krikbuzz Live
 
-Real-time cricket broadcast platform built with **Express 5**, **native WebSockets (`ws`)**, **PostgreSQL**, **Redis**, **Gemini AI (`@google/genai`)**, and **React + TypeScript + Tailwind CSS v4**.
+Real-time cricket broadcast platform built with **Express 5**, **native WebSockets (`ws`)**, **PostgreSQL**, **Redis**, **Gemini AI (`@google/genai`)**, and **React 19 + TypeScript + Tailwind CSS v4**.
 
 **Live Deployment:** https://krikbuzz-production-ba31aa7f.up.railway.app  
-*(Hosted on Railway with private PostgreSQL + Redis networking)*
+*(Hosted on Railway with private PostgreSQL + Redis networking)*  
+**Architecture Deep-Dive:** See [ARCHITECTURE.md](ARCHITECTURE.md)
 
 ---
 
-## Feature Checklist
+## Feature Status
 
-- [x] **M1 — Auth & RBAC:** JWT (`HS256`, `7d`) signup/login with `bcryptjs`, server-enforced `fan` role on signup, seeded `admin` account, `401`/`403` guards.
-- [x] **M2 — Cricket Engine & Always-Live Simulator:** Pure scorecard engine (`cricket.ts`) handling wides, no-balls, byes, leg-byes, strike rates, economy, and over-by-over totals. Transactional 2.5s `demo` simulator looping via `cycle_id` without ever resetting `seq`.
-- [x] **M3 — Native WebSocket Hub & Zero-Gap Replay:** `ws` server on `/ws?matchId=<id>&since=<seq>` with 3-state replay buffer (`REPLAYING` → `LIVE`), 30s `ping`/`pong` heartbeat, and 1 MB backpressure guard.
-- [x] **M4 — Over Predictions & Live Leaderboard:** `0-5` / `6-10` / `11+` buckets locked via `FOR SHARE` when an over starts, duplicate `409` protection, `10` / `3` / `0` scoring, live WS leaderboard updates, and locked-in UI confirmation cards.
-- [x] **M5 — Fan Chat, Rate Limiting & AI Moderation:** Atomic Redis Lua sliding-window rate limiter (`5 msgs / 10s` → `429` with `Retry-After`) + 2-layer moderation (deterministic regex + Gemini Flash-Lite JSON check → `422`). Admin-only Clear Chat (`DELETE /api/matches/:id/chat`) synced live over WS.
-- [x] **M6 — AI Commentary & Zero-Hallucination "Ask the Match":** Non-blocking, viewer-gated ball commentary with deterministic fallback. `/api/matches/:id/ask` computes all stats deterministically in SQL/TS before calling Gemini and cleanly refuses unanswerable questions.
-- [x] **M7 — Mobile-First Broadcast UI:** Dark stadium theme (`slate-950`, emerald/amber/rose accents, `tabular-nums`), sticky scoreboard, mobile bottom nav, desktop 2-column dashboard, and admin controls.
-- [x] **G1 — Redis Pub/Sub Multi-Instance Fan-Out:** Separate `redisCmd` and `redisSub` clients broadcasting across instances via `krikbuzz:match:*`.
-- [x] **G2 — AI Innings Summary:** Automatic post-innings summary with 3 grounded highlights persisted to `innings_summaries` and pushed over WS.
-- [x] **Bonus #1 — Voice "Ask the Match":** Web Speech API microphone input and optional speech synthesis read-aloud toggle.
-- [x] **Bonus #2 — Offline Scorecard PWA:** Installable manifest, custom SVG icon, vanilla Service Worker (`sw.js`), and `localStorage` snapshot hydration for instant offline viewing.
+| ID | Feature | Status | How to Verify |
+| --- | --- | --- | --- |
+| **M1** | Auth & RBAC (`signup`, `login`, `admin` guards) | Done & Live | Sign up forces `role = 'fan'`; `POST /api/matches/demo/simulate` returns `401` unauth, `403` fan, `200` admin |
+| **M2** | Pure Cricket Engine & 2.5s `demo` Simulator | Done & Live | `npm test` (cricket engine tests) + watch `GET /api/matches/demo/balls` advance monotonically across `cycle_id` |
+| **M3** | Native `ws` Hub + 3-State Zero-Gap Reconnect Replay | Done & Live | Disconnect client during live match, reconnect with `?since=<seq>`, or run `node scripts/loadtest-ws.mjs` |
+| **M4** | Over Predictions & Live Leaderboard | Done & Live | Pick `0-5`/`6-10`/`11+` in Predict tab; UI locks in pick, backend enforces `409` on dup/started over, scores `10`/`3`/`0` live |
+| **M5** | Fan Chat, Atomic Redis Lua Rate Limit & 2-Layer AI Moderation | Done & Live | Send abusive text → `422`; burst >5 msgs in 10s → `429` with `Retry-After`; Admin Clear Chat → `DELETE /api/matches/:id/chat` |
+| **M6** | Non-Blocking AI Commentary & Zero-Hallucination `/ask` | Done & Live | Balls broadcast before async `commentary`; ask `"Who is the top scorer?"` (grounded) vs career ODI average (clean refusal) |
+| **M7** | Mobile-First React + Tailwind v4 Broadcast UI | Done & Live | Resize mobile/desktop viewports on the live URL (bottom tab bar `< lg`, 2-column dashboard `lg+`) |
+| **G1** | Redis Pub/Sub Cross-Instance Fan-Out | Done & Live | Two server instances (`PORT=3000` sim ON, `PORT=3001` sim OFF) both deliver balls via `krikbuzz:match:*` |
+| **G2** | AI Innings Summary (3 Highlights) | Done & Live | Complete Innings 1 on `demo`; card appears in Live tab and `GET /api/matches/demo/summaries` |
+| **Bonus #1** | Voice "Ask the Match" (Web Speech API) | Done & Live | Open Ask AI tab in Chrome/Edge → click Mic button to speak + toggle "Read Aloud" |
+| **Bonus #2** | Installable Offline Scorecard PWA | Done & Live | Click Install prompt / DevTools → Application → Service Workers (`sw.js`) + offline banner using `localStorage` snapshot |
 
 ---
 
-## Architecture
+## Test Logins
 
-```text
-+--------------------+         HTTP / Native WS         +-----------------------------+
-|  Browser / PWA     | <------------------------------> |  Express 5 + ws Hub         |
-|  React + TW v4     |   /api/*   &   /ws?matchId=...   |  (Single Node.js Process)   |
-|  SW + localStorage |                                  |  Static SPA: client/dist    |
-+--------------------+                                  +----+---------+---------+----+
-                                                             |         |         |
-                                    Parameterized SQL (pg)   |         |         |  @google/genai
-                                                             v         |         v
-                                                     +------------+    |   +----------------+
-                                                     | PostgreSQL |    |   | Gemini API     |
-                                                     | (Source of |    |   | gemini-3.5-    |
-                                                     |   Truth)   |    |   |   flash-lite   |
-                                                     +------------+    |   +----------------+
-                                                                       |
-                                            redisCmd (Lua RL + PUB)    v    redisSub (PSUB)
-                                                                +------------+
-                                                                |   Redis    |
-                                                                | krikbuzz:  |
-                                                                |  match:*   |
-                                                                +------------+
+The database idempotently seeds a demo Fan account and an Admin account on startup (`server/src/db/migrate.ts`).
+
+| Role | Email | Password | Capabilities |
+| --- | --- | --- | --- |
+| **Fan (Demo)** | `fan@krikbuzz.live` | `FanDemo123!` | Submit over predictions, post moderated chat, view leaderboard, ask AI |
+| **Admin** | Configured via `ADMIN_EMAIL` env var | Configured via `ADMIN_PASSWORD` env var | All fan features + **Simulate Next Ball** (`POST /simulate`) & **Clear Chat** (`DELETE /chat`) |
+
+*(You can also register any new fan account directly via the Sign In → Sign Up modal — signup always forces `role = 'fan'` server-side.)*
+
+---
+
+## Setup
+
+```bash
+# 1. Install workspace dependencies (single root lockfile for server + client)
+npm install
+
+# 2. Configure environment variables (see .env.example)
+cp .env.example .env
+# Populate DATABASE_URL, REDIS_URL (optional), JWT_SECRET, GEMINI_API_KEY, ADMIN_EMAIL, ADMIN_PASSWORD
+
+# 3. Build frontend (client/dist) and backend (server/dist)
+npm run build
+
+# 4. Run offline backend unit tests (27 tests)
+npm test
+
+# 5. Start unified production server on http://0.0.0.0:3000
+npm start
+```
+
+### Environment Variables (`.env.example`)
+
+All required and optional environment variables are documented with safe placeholders in [`.env.example`](.env.example): `PORT`, `NODE_ENV`, `ENABLE_SIMULATOR`, `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_REASONING_MODEL`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD`.
+
+> **Windows PowerShell tip:** If script execution policy blocks `npm.ps1`, use `npm.cmd` (e.g., `npm.cmd run build`, `npm.cmd test`).
+
+---
+
+## Automated Verification & Load Testing
+
+```bash
+# Fast offline unit tests (27 tests, excludes contract suite)
+npm test
+
+# End-to-end HTTP + WS contract suite against local or deployed server
+TEST_BASE_URL=http://127.0.0.1:3000 npm run test:contract
+# Optional: pass ADMIN_EMAIL & ADMIN_PASSWORD to also verify 200 simulate + chat cleanup
+
+# 50-client live WebSocket fan-out + reconnect replay load test against Railway
+node scripts/loadtest-ws.mjs
 ```
 
 ---
 
-## Key Engineering Highlights
-
-1. **Zero-Gap Reconnect Replay (`ReplayBuffer`):** New WebSocket connections register in the match room *before* querying Postgres for missed balls (`seq > since`). Concurrent live events buffer in `REPLAYING`, DB balls flush first, overlapping buffered balls are deduplicated (`seq > lastSentSeq`), non-ball events drain after balls, and the socket flips synchronously to `LIVE` with zero `await`s inside the transition.
-2. **Single-Serialization Fan-Out & Backpressure:** `publishMatchEvent` calls `JSON.stringify` once per event, sends pre-serialized payloads to all `LIVE` sockets (still deduplicating `seq <= lastSentSeq`), terminates slow consumers exceeding `1 MB` `bufferedAmount`, and runs a 30s `ping`/`pong` heartbeat.
-3. **Atomic Redis Lua Rate Limiter:** Chat rate limiting (`5 / 10s`) runs inside a single Redis `EVAL` Lua script (`ZREMRANGEBYSCORE`, `ZCARD`, `ZADD`, `PEXPIRE`), eliminating TOCTOU race conditions under concurrent bursts (with an automatic in-memory fallback if Redis is unavailable).
-4. **Grounded AI Without Hallucinations:** `/ask` computes tied `topScorers`, `topWicketTakers`, `highestScoringOver`, extras, boundaries, and full scorecards deterministically in TypeScript/SQL first; the LLM only formats answers from that exact JSON snapshot and refuses external queries.
-5. **Non-Blocking Commentary:** Ball rows persist and broadcast over WS immediately (`< 1s` fan-out). Commentary runs asynchronously afterwards, invokes Gemini only when `>= 1` WS client is connected (with a 4.5s cooldown and max 1 in-flight call), and falls back instantly to deterministic cricket templates on `429`/`503`/errors.
-
----
-
 ## API & WebSocket Contract
-
-### REST Endpoints
 
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
@@ -81,38 +102,19 @@ Real-time cricket broadcast platform built with **Express 5**, **native WebSocke
 | `POST` | `/api/matches/:id/ask` | Public | Grounded Q&A (`200 { "answer": "..." }`, rate-limited) |
 | `GET` | `/api/matches/:id/summaries` | Public | AI innings summaries & 3 highlights for current cycle |
 
-### WebSocket Events (`/ws?matchId=<id>&since=<seq>`)
-
-| `type` | Payload Highlights |
-| --- | --- |
-| `ball` | Full `FormattedBall` (integer `seq`) + updated `scorecard` |
-| `sync` | Final `lastSeq` after replay drain + latest `scorecard` |
-| `commentary` | `{ seq, commentary }` patching the matching ball live |
-| `leaderboard` | Updated ranked `leaderboard[]` after an over completes |
-| `chat` | Newly persisted, moderated chat `message` |
-| `chat_cleared` | `{ matchId }` instructing clients to clear chat state |
-| `innings_summary` | `{ cycleId, innings, summaryText, highlights[3] }` |
+**WebSocket Path:** `/ws?matchId=<id>&since=<seq>`  
+**Event Types:** `ball`, `sync`, `commentary`, `leaderboard`, `chat`, `chat_cleared`, `innings_summary`.
 
 ---
 
-## Local Setup & Verification
+## AI Usage Log
 
-```bash
-# 1. Install workspace dependencies (root lockfile for server + client)
-npm install
-
-# 2. Configure environment
-cp .env.example .env
-# Fill in DATABASE_URL, REDIS_URL (optional), JWT_SECRET, GEMINI_API_KEY, ADMIN_EMAIL, ADMIN_PASSWORD
-
-# 3. Build frontend (client/dist) and backend (server/dist)
-npm run build
-
-# 4. Run backend unit tests (Vitest)
-npm test
-
-# 5. Start unified production server on http://0.0.0.0:3000
-npm start
-```
-
-> **Windows PowerShell tip:** If execution policy blocks `npm.ps1`, run commands with `npm.cmd` (e.g., `npm.cmd run build`).
+- **Development Tools:** Google Antigravity powered by Gemini (used for spec-driven sprint planning, scaffolding, TypeScript implementation, and test authoring).
+- **In-App AI Model:** Gemini `gemini-3.5-flash-lite` via `@google/genai` (configured without deprecated `temperature`/`topP`/`topK` parameters) powering live commentary, Layer 2 chat moderation, zero-hallucination `/ask`, and G2 innings summaries.
+- **Workflow:** Executed across 8 tightly scoped sprints with explicit `/plan` review gates before each implementation phase and live end-to-end verification after every sprint.
+- **Notable Engineering Catches & Fixes (Human-Guided):**
+  - Replaced Express 5-incompatible wildcard catch-alls with `app.use('/api', ...)` + `app.get('/{*splat}', ...)` to avoid `PathError`.
+  - Discovered and fixed a TOCTOU race condition in the initial 4-command Redis rate limiter during a concurrent 6-message burst test by replacing it with a single atomic **Lua script (`EVAL`)**.
+  - Hardened the 3-state WebSocket `ReplayBuffer` to attach `close`/`error` handlers *before* any `await`, deduplicate `LIVE` balls via `shouldSendLive`, and compute cycle-ending scorecards from the ball's own cycle.
+  - Added a cold-boot replay flood guard in `useMatchSocket` (`since = max(0, serverLastSeq - 24)` when gap `> 120`) while keeping exact `lastSeqRef.current` for in-session reconnects.
+  - Fixed `ChatTab` outer-window scroll jumping (`scrollIntoView` → inner `listRef.scrollTop`) and made `PredictTab` cycle-aware with a locked-in pick state card.

@@ -28,6 +28,15 @@ export async function runMigrationsAndSeed(): Promise<void> {
     console.log('[db] ADMIN_EMAIL or ADMIN_PASSWORD not set; skipping admin seed.');
   }
 
+  const demoFanHash = await bcrypt.hash('FanDemo123!', 10);
+  await pool.query(
+    `INSERT INTO users (email, password_hash, name, role)
+     VALUES ($1, $2, $3, 'fan')
+     ON CONFLICT (email) DO NOTHING`,
+    ['fan@krikbuzz.live', demoFanHash, 'Demo Fan']
+  );
+  console.log('[db] Demo fan user seed ensured.');
+
   await pool.query(
     `INSERT INTO matches (
        id, title, team_a, team_b, max_overs, status,

@@ -7,7 +7,8 @@
     "dev": "tsx watch src/index.ts",
     "build": "node -e \"const fs=require('fs'); fs.rmSync('dist',{recursive:true,force:true});\" && tsc && node -e \"const fs=require('fs'); fs.mkdirSync('dist/db',{recursive:true}); fs.copyFileSync('src/db/schema.sql','dist/db/schema.sql');\"",
     "start": "node dist/index.js",
-    "test": "vitest run"
+    "test": "vitest run --exclude src/tests/contract.test.ts",
+    "test:contract": "vitest run src/tests/contract.test.ts"
   },
   "dependencies": {
     "@google/genai": "latest",

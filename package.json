@@ -12,6 +12,7 @@
     "build:server": "npm -w server run build",
     "build": "npm run build:client && npm run build:server",
     "start": "node server/dist/index.js",
-    "test": "npm -w server run test"
+    "test": "npm -w server run test",
+    "test:contract": "npm -w server run test:contract"
   }
 }
