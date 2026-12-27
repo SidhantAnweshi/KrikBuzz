@@ -6,6 +6,61 @@ Real-time cricket broadcast platform built with **Express 5**, **native WebSocke
 *(Hosted on Railway with private PostgreSQL + Redis networking)*  
 **Architecture Deep-Dive:** See [ARCHITECTURE.md](ARCHITECTURE.md)
 
+## System Architecture
+
+```mermaid
+flowchart TB
+    subgraph ClientLayer["Client — Mobile-First PWA"]
+        Browser["React + Vite + Tailwind v4<br/>Service Worker (sw.js) · Local Snapshot · Web Speech API"]
+    end
+
+    subgraph RailwayApp["Railway Web Service — Express 5 (ESM)"]
+        ExpressAPI["REST API & SPA Static Server<br/>Auth/RBAC · Matches · Predictions · Chat · /ask"]
+        WSHub["Native WebSocket Hub (/ws)<br/>3-State Replay · Single-Serialize · 1MB Backpressure · 30s Ping"]
+        Sim["Live T5 Simulator (2.5s tick)<br/>Pure Cricket Engine · Monotonic Seq"]
+        AIOrch["AI Orchestrator<br/>Async Commentary · 2-Layer Moderation · /ask Snapshot · G2 Summary"]
+    end
+
+    subgraph RailwayPrivate["Railway Private Network ($0 Egress)"]
+        PG[("PostgreSQL<br/>Source of Truth<br/>users · matches · balls · predictions · chat · summaries")]
+        RedisCmd[("Redis — redisCmd<br/>Atomic Lua Rate Limiter (5/10s)<br/>Pub/Sub Publisher")]
+        RedisSub[("Redis — redisSub<br/>Dedicated Pub/Sub Subscriber<br/>(G1 Multi-Instance Fan-Out)")]
+    end
+
+    subgraph ExternalAI["External AI"]
+        Gemini["Google Gemini API<br/>gemini-3.5-flash-lite"]
+    end
+
+    Browser -- "HTTPS REST (JWT)" --> ExpressAPI
+    Browser <-- "WSS /ws?matchId=demo&since=seq" --> WSHub
+
+    ExpressAPI --> PG
+    ExpressAPI -- "Lua EVAL / Publish" --> RedisCmd
+    ExpressAPI --> AIOrch
+
+    Sim -- "Persist Ball + Score Over" --> PG
+    Sim -- "Publish ball / leaderboard" --> RedisCmd
+    Sim -. "Async (Non-Blocking)" .-> AIOrch
+
+    AIOrch -- "Deterministic Snapshot" --> PG
+    AIOrch -- "Grounded Prompts" --> Gemini
+    AIOrch -- "Publish commentary / summary" --> RedisCmd
+
+    RedisCmd -- "krikbuzz:match:*" --> RedisSub
+    RedisSub -- "Broadcast" --> WSHub
+    WSHub -- "Catch-up Query (seq > since)" --> PG
+
+    classDef client fill:#0f172a,stroke:#10b981,stroke-width:2px,color:#f8fafc
+    classDef app fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+    classDef data fill:#1e1b4b,stroke:#a78bfa,stroke-width:2px,color:#f8fafc
+    classDef ai fill:#3b1f0b,stroke:#f59e0b,stroke-width:2px,color:#f8fafc
+
+    class Browser client
+    class ExpressAPI,WSHub,Sim,AIOrch app
+    class PG,RedisCmd,RedisSub data
+    class Gemini ai
+```
+
 ---
 
 ## Feature Status

@@ -2,34 +2,152 @@
 
 ## System Architecture
 
-```text
-+-----------------------+       HTTPS / WSS (Native ws)       +----------------------------------+
-|   Browser / PWA       | <---------------------------------> |  Express 5 + Native ws Hub       |
-|  React 19 + Vite      |   /api/*   &   /ws?matchId&since    |  Single Node.js ESM Process      |
-|  Tailwind CSS v4      |                                     |  Serves SPA from client/dist     |
-|  sw.js + localStorage |                                     +-----+-----------+----------+-----+
-+-----------------------+                                           |           |          |
-                                           Parameterized SQL (pg)   |           |          | @google/genai
-                                                                    v           |          v
-                                                            +--------------+    |    +-----------------+
-                                                            |  PostgreSQL  |    |    |   Gemini API    |
-                                                            |  (Source of  |    |    |  gemini-3.5-    |
-                                                            |    Truth)    |    |    |   flash-lite    |
-                                                            +--------------+    |    +-----------------+
-                                                                                |
-                                                    redisCmd (Lua RL + PUBLISH) v redisSub (PSUBSCRIBE)
-                                                                        +--------------+
-                                                                        |    Redis     |
-                                                                        |  krikbuzz:   |
-                                                                        |   match:*    |
-                                                                        +--------------+
+```mermaid
+flowchart TB
+    subgraph ClientLayer["Client — Mobile-First PWA"]
+        Browser["React + Vite + Tailwind v4<br/>Service Worker (sw.js) · Local Snapshot · Web Speech API"]
+    end
+
+    subgraph RailwayApp["Railway Web Service — Express 5 (ESM)"]
+        ExpressAPI["REST API & SPA Static Server<br/>Auth/RBAC · Matches · Predictions · Chat · /ask"]
+        WSHub["Native WebSocket Hub (/ws)<br/>3-State Replay · Single-Serialize · 1MB Backpressure · 30s Ping"]
+        Sim["Live T5 Simulator (2.5s tick)<br/>Pure Cricket Engine · Monotonic Seq"]
+        AIOrch["AI Orchestrator<br/>Async Commentary · 2-Layer Moderation · /ask Snapshot · G2 Summary"]
+    end
+
+    subgraph RailwayPrivate["Railway Private Network ($0 Egress)"]
+        PG[("PostgreSQL<br/>Source of Truth<br/>users · matches · balls · predictions · chat · summaries")]
+        RedisCmd[("Redis — redisCmd<br/>Atomic Lua Rate Limiter (5/10s)<br/>Pub/Sub Publisher")]
+        RedisSub[("Redis — redisSub<br/>Dedicated Pub/Sub Subscriber<br/>(G1 Multi-Instance Fan-Out)")]
+    end
+
+    subgraph ExternalAI["External AI"]
+        Gemini["Google Gemini API<br/>gemini-3.5-flash-lite"]
+    end
+
+    Browser -- "HTTPS REST (JWT)" --> ExpressAPI
+    Browser <-- "WSS /ws?matchId=demo&since=seq" --> WSHub
+
+    ExpressAPI --> PG
+    ExpressAPI -- "Lua EVAL / Publish" --> RedisCmd
+    ExpressAPI --> AIOrch
+
+    Sim -- "Persist Ball + Score Over" --> PG
+    Sim -- "Publish ball / leaderboard" --> RedisCmd
+    Sim -. "Async (Non-Blocking)" .-> AIOrch
+
+    AIOrch -- "Deterministic Snapshot" --> PG
+    AIOrch -- "Grounded Prompts" --> Gemini
+    AIOrch -- "Publish commentary / summary" --> RedisCmd
+
+    RedisCmd -- "krikbuzz:match:*" --> RedisSub
+    RedisSub -- "Broadcast" --> WSHub
+    WSHub -- "Catch-up Query (seq > since)" --> PG
+
+    classDef client fill:#0f172a,stroke:#10b981,stroke-width:2px,color:#f8fafc
+    classDef app fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+    classDef data fill:#1e1b4b,stroke:#a78bfa,stroke-width:2px,color:#f8fafc
+    classDef ai fill:#3b1f0b,stroke:#f59e0b,stroke-width:2px,color:#f8fafc
+
+    class Browser client
+    class ExpressAPI,WSHub,Sim,AIOrch app
+    class PG,RedisCmd,RedisSub data
+    class Gemini ai
 ```
 
 ---
 
 ## Data Model
 
-### PostgreSQL (`server/src/db/schema.sql`)
+### PostgreSQL (`server/src/db/schema.sql`, applied by `server/src/db/migrate.ts`)
+
+```mermaid
+erDiagram
+    USERS {
+        uuid id PK
+        text email UK
+        text password_hash
+        text name
+        text role "fan | admin"
+        timestamptz created_at
+    }
+
+    MATCHES {
+        text id PK "e.g. demo"
+        text title
+        text team_a
+        text team_b
+        int max_overs "default 5"
+        text status "live | completed"
+        int cycle_id "default 1"
+        int current_innings "default 1"
+        int current_over "default 1"
+        int last_seq "default 0"
+        text batting_team
+        text bowling_team
+        timestamptz updated_at
+    }
+
+    BALLS {
+        uuid id PK
+        text match_id FK
+        int cycle_id "default 1"
+        int seq UK "UNIQUE(match_id, seq)"
+        int innings "CHECK (1, 2)"
+        int over_num
+        int ball_in_over
+        text batsman
+        text non_striker
+        text bowler
+        int runs_batsman "default 0"
+        int runs_extras "default 0"
+        text extra_type "none | wide | noball | bye | legbye"
+        boolean is_legal "default true"
+        boolean is_wicket "default false"
+        text wicket_type "nullable"
+        text dismissed_player "nullable"
+        text commentary "async AI patch"
+        timestamptz created_at
+    }
+
+    PREDICTIONS {
+        uuid id PK
+        text match_id FK
+        int cycle_id "default 1"
+        uuid user_id FK
+        int innings
+        int over_num
+        text bucket "0-5 | 6-10 | 11+"
+        int points_awarded "10 | 3 | 0 | null"
+        timestamptz created_at
+    }
+
+    CHAT_MESSAGES {
+        uuid id PK
+        text match_id FK
+        uuid user_id FK
+        text user_name
+        text text
+        timestamptz created_at
+    }
+
+    INNINGS_SUMMARIES {
+        uuid id PK
+        text match_id FK
+        int cycle_id "default 1"
+        int innings
+        text summary_text
+        jsonb highlights "default []"
+        timestamptz created_at
+    }
+
+    MATCHES ||--o{ BALLS : "records"
+    MATCHES ||--o{ PREDICTIONS : "locks & scores"
+    USERS ||--o{ PREDICTIONS : "submits (1 per cycle/inn/over)"
+    MATCHES ||--o{ CHAT_MESSAGES : "hosts"
+    USERS ||--o{ CHAT_MESSAGES : "posts"
+    MATCHES ||--o{ INNINGS_SUMMARIES : "generates (1 per cycle/inn)"
+```
 
 | Table | Purpose | Key Columns & Constraints | Indexes |
 | --- | --- | --- | --- |
@@ -56,21 +174,35 @@ Both `redisCmd` and `redisSub` are completely separate `ioredis` connections (Re
 
 ### 1. 3-State WebSocket Reconnect Replay (`server/src/ws/replayBuffer.ts` & `hub.ts`)
 
-```text
-Client connects: /ws?matchId=demo&since=S
-  │
-  ├─► 1. Validate matchId & since (close 1008 if invalid)
-  ├─► 2. Attach ws.on('close') / ws.on('error') BEFORE any await (zero leak guarantee)
-  ├─► 3. Create ReplayBuffer(S) in state = REPLAYING & register in rooms.get(matchId)
-  │        └── Any live Redis/local events arriving during DB query are pushed to liveBuffer (cap 500)
-  ├─► 4. Query Postgres: balls WHERE match_id = $1 AND seq > S ORDER BY seq ASC
-  ├─► 5. Synchronously (zero awaits inside):
-  │        a. Flush DB balls (seq > lastSentSeq), advancing lastSentSeq
-  │        b. Drain buffered ball events (seq > lastSentSeq), deduplicating overlaps
-  │        c. Drain buffered non-ball events (chat, commentary, leaderboard) after balls
-  │        d. Clear liveBuffer & switch state -> LIVE
-  └─► 6. Send { type: 'sync', matchId, lastSeq, scorecard }
-           └── Subsequent LIVE events pass through shouldSendLive() & reuse pre-serialized JSON
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Browser / PWA
+    participant H as Native WS Hub
+    participant R as Redis Pub/Sub
+    participant DB as PostgreSQL
+
+    Note over C: Network drops at seq 42.<br/>Offline PWA shows cached snapshot.
+    C->>H: Reconnect WSS /ws?matchId=demo&since=42
+    activate H
+    Note right of H: Socket state = REPLAYING<br/>Attach per-socket memory buffer
+
+    H->>DB: SELECT * FROM balls WHERE match_id='demo' AND seq > 42 ORDER BY seq ASC
+
+    par Live ball arrives mid-query
+        R-->>H: Live event seq 45
+        Note right of H: State is REPLAYING -> queue seq 45 in buffer
+    and DB returns missed deliveries
+        DB-->>H: Rows [43, 44, 45]
+    end
+
+    H->>C: Send seq 43, 44, 45 (lastSentSeq = 45)
+    Note right of H: Synchronously drain buffer:<br/>Drop seq 45 (<= lastSentSeq)<br/>Forward any seq > 45
+    Note right of H: Flip socket state = LIVE
+    deactivate H
+
+    R-->>H: Live event seq 46
+    H->>C: Send seq 46 (zero gaps, zero duplicates)
 ```
 
 On the client (`useMatchSocket.ts`), cold boots fetch `GET /api/matches` first and bootstrap `since = max(0, serverLastSeq - 24)` when uncached or behind by `> 120` balls (preventing replay floods), while all in-session reconnects pass the exact `lastSeqRef.current` for zero-gap recovery.
