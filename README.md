@@ -1,12 +1,12 @@
 # Krikbuzz Live
 
-Real-time cricket broadcast platform built with **Express 5**, **native WebSockets (`ws`)**, **PostgreSQL**, **Redis**, **Gemini AI (`@google/genai`)**, and **React 19 + TypeScript + Tailwind CSS v4**.
+# Krikbuzz Live
 
-**Live Deployment:** https://krikbuzz-production-ba31aa7f.up.railway.app  
-*(Hosted on Railway with private PostgreSQL + Redis networking)*  
-**Architecture Deep-Dive:** See [ARCHITECTURE.md](ARCHITECTURE.md)
+A real-time cricket match tracker built with Express 5, native WebSockets (`ws`), PostgreSQL, Redis, Gemini (`@google/genai`), and React + TypeScript + Tailwind CSS v4.
 
-## System Architecture
+- **Live app:** https://krikbuzz-production-ba31aa7f.up.railway.app
+- **Architecture :** [ARCHITECTURE.md](ARCHITECTURE.md)
+## Architecture
 
 ```mermaid
 flowchart TB
@@ -122,7 +122,7 @@ All required and optional environment variables are documented with safe placeho
 
 ---
 
-## Automated Verification & Load Testing
+## Testing
 
 ```bash
 # Fast offline unit tests (27 tests, excludes contract suite)
@@ -164,12 +164,4 @@ node scripts/loadtest-ws.mjs
 
 ## AI Usage Log
 
-- **Development Tools:** Google Antigravity powered by Gemini (used for spec-driven sprint planning, scaffolding, TypeScript implementation, and test authoring).
-- **In-App AI Model:** Gemini `gemini-3.5-flash-lite` via `@google/genai` (configured without deprecated `temperature`/`topP`/`topK` parameters) powering live commentary, Layer 2 chat moderation, zero-hallucination `/ask`, and G2 innings summaries.
-- **Workflow:** Executed across 8 tightly scoped sprints with explicit `/plan` review gates before each implementation phase and live end-to-end verification after every sprint.
-- **Notable Engineering Catches & Fixes (Human-Guided):**
-  - Replaced Express 5-incompatible wildcard catch-alls with `app.use('/api', ...)` + `app.get('/{*splat}', ...)` to avoid `PathError`.
-  - Discovered and fixed a TOCTOU race condition in the initial 4-command Redis rate limiter during a concurrent 6-message burst test by replacing it with a single atomic **Lua script (`EVAL`)**.
-  - Hardened the 3-state WebSocket `ReplayBuffer` to attach `close`/`error` handlers *before* any `await`, deduplicate `LIVE` balls via `shouldSendLive`, and compute cycle-ending scorecards from the ball's own cycle.
-  - Added a cold-boot replay flood guard in `useMatchSocket` (`since = max(0, serverLastSeq - 24)` when gap `> 120`) while keeping exact `lastSeqRef.current` for in-session reconnects.
-  - Fixed `ChatTab` outer-window scroll jumping (`scrollIntoView` → inner `listRef.scrollTop`) and made `PredictTab` cycle-aware with a locked-in pick state card.
+I used Google Antigravity for boilerplate, sprint planning, React/Tailwind components, and test scaffolding. The live app itself uses `gemini-3.5-flash-lite` via `@google/genai` for async ball commentary, chat moderation fallback, grounded Q&A (`/ask`), and innings summaries.
