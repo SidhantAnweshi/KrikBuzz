@@ -5,7 +5,7 @@ import type { SimulatedBallEvent } from '../engine/simulator.js';
 import { getConnectedClientCount, publishMatchEvent } from '../ws/hub.js';
 import { generateText } from './llm.js';
 
-const COMMENTARY_COOLDOWN_MS = 4500;
+const COMMENTARY_COOLDOWN_MS = 20_000;
 let lastLlmCommentaryAt = 0;
 let inFlightCount = 0;
 
@@ -59,7 +59,9 @@ export async function generateAndPublishBallCommentary(event: SimulatedBallEvent
   try {
     const { matchId, ball, scorecard } = event;
     const now = Date.now();
+    const isHighlightBall = ball.isWicket || ball.runsBatsman >= 4;
     const canUseLlm =
+      isHighlightBall &&
       getConnectedClientCount(matchId) > 0 &&
       now - lastLlmCommentaryAt >= COMMENTARY_COOLDOWN_MS &&
       inFlightCount === 0;
